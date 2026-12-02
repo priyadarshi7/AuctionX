@@ -6,9 +6,17 @@ import {
   authRateLimit,
   forgotPasswordEmailRateLimit,
   forgotPasswordIpRateLimit,
+  googleSignInRateLimit,
   refreshRateLimit,
   resendVerificationRateLimit,
 } from '../../middleware/rateLimit';
+import {
+  googleCallback,
+  googleSession,
+  googleSessionSchema,
+  googleStart,
+  providers,
+} from './google.controller';
 import { validateBody } from '../../middleware/validate';
 import {
   deleteAccountHandler,
@@ -48,6 +56,20 @@ authRoutes.post('/register', authRateLimit, validateBody(registerSchema), regist
 authRoutes.post('/login', authRateLimit, validateBody(loginSchema), login);
 authRoutes.post('/refresh', refreshRateLimit, requireTrustedOrigin, refresh);
 authRoutes.post('/logout', requireTrustedOrigin, logout);
+
+// Google sign-in (ADR-0048). The first two are page navigations; the last is
+// the web app trading the one-time code for a session.
+authRoutes.get('/providers', providers);
+authRoutes.get('/google', googleSignInRateLimit, googleStart);
+authRoutes.get('/google/callback', googleSignInRateLimit, googleCallback);
+authRoutes.post(
+  '/google/session',
+  googleSignInRateLimit,
+  requireTrustedOrigin,
+  validateBody(googleSessionSchema),
+  googleSession,
+);
+
 authRoutes.get('/me', authenticate, me);
 // No dedicated rate limiter — self-only, destructive-but-rare (the global
 // apiRateLimit already applied to /api/v1/* in app.ts is enough).

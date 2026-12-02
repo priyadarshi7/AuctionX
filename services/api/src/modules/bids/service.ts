@@ -1,4 +1,4 @@
-import type { Bid } from '@prisma/client';
+import type { Bid, User } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { notifyAuctionChanged } from '../../infrastructure/realtime/auctionEvents';
 import { getCachedAuction } from '../../infrastructure/redis/auctionCache';
@@ -10,6 +10,7 @@ import {
   findBidByIdempotencyKey,
   listBidsForAuction,
   placeBidTransactionally,
+  type BidGuard,
   type LockedAuctionRow,
   type PlaceBidResult,
 } from './repository';
@@ -73,10 +74,27 @@ function isUniqueViolation(err: Prisma.PrismaClientKnownRequestError): boolean {
   );
 }
 
+// Shared with auto-bidding, which asks the same question before accepting an
+// instruction.
+export function assertAccountCanBid(bidder: User | null): void {
+  if (!bidder || !bidder.emailVerifiedAt) {
+    throw new ForbiddenError('Verify your email before placing a bid', 'EMAIL_NOT_VERIFIED');
+  }
+  // A suspended/banned user's access token stays valid until it expires
+  // (authenticate is stateless and never reads the DB), so account status is
+  // re-checked here against a fresh row — it closes the up-to-15-minute window
+  // in which a banned user could keep bidding on a token issued before the ban
+  // (ADR-0039).
+  if (bidder.status !== 'ACTIVE') {
+    throw new ForbiddenError('Your account is not active', 'ACCOUNT_DISABLED');
+  }
+}
+
 export async function placeBid(
   bidderId: string,
   auctionId: string,
   input: PlaceBidInput,
+  options: { guard?: BidGuard } = {},
 ): Promise<PlaceBidResult> {
   // Three independent lookups (none needs another's result), run
   // concurrently: one round trip's worth of latency instead of three.
@@ -107,17 +125,7 @@ export async function placeBid(
   // assertBidIsAcceptable: this has nothing to do with the auction's state,
   // so there's no reason to pay for contention on a hot row just to reject
   // for a reason that was already knowable up front (Section 64).
-  if (!bidder || !bidder.emailVerifiedAt) {
-    throw new ForbiddenError('Verify your email before placing a bid', 'EMAIL_NOT_VERIFIED');
-  }
-  // A suspended/banned user's access token stays valid until it expires
-  // (authenticate is stateless and never reads the DB), so account status is
-  // re-checked here against the row already loaded above — free, and it
-  // closes the up-to-15-minute window in which a banned user could keep
-  // bidding on a token issued before the ban (ADR-0039).
-  if (bidder.status !== 'ACTIVE') {
-    throw new ForbiddenError('Your account is not active', 'ACCOUNT_DISABLED');
-  }
+  assertAccountCanBid(bidder);
 
   // Fast-reject precheck — an optimization, not a correctness gate. The
   // 5s auction cache (ADR-0017) is invalidated synchronously after every
@@ -159,6 +167,7 @@ export async function placeBid(
       auctionId,
       { bidderId, amountCents: input.amountCents, idempotencyKey: input.idempotencyKey },
       (auction) => assertBidIsAcceptable(auction, bidderId, input.amountCents),
+      options.guard,
     );
     // Runs unconditionally on every call, including the in-transaction
     // idempotent-replay branch (repository.ts) where nothing actually

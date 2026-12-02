@@ -1,4 +1,4 @@
-import type { AuctionStatus, Bid } from '@prisma/client';
+import type { AuctionStatus, Bid, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../../infrastructure/database/prisma';
 import { SEARCH_EVENTS_TOPIC } from '../../infrastructure/kafka/topics';
@@ -60,6 +60,10 @@ export type NewBidData = { bidderId: string; amountCents: number; idempotencyKey
 
 export type PlaceBidResult = { bid: Bid; extended: boolean };
 
+// Extra conditions a caller needs checked while the auction is locked, in the
+// same transaction as the bid. Throwing abandons it (auto-bidding, ADR-0052).
+export type BidGuard = (tx: Prisma.TransactionClient, auction: LockedAuctionRow) => Promise<void>;
+
 type LockedReadRow = {
   auctionId: string;
   auctionSellerId: string;
@@ -96,6 +100,7 @@ export async function placeBidTransactionally(
   auctionId: string,
   bid: NewBidData,
   validate: (auction: LockedAuctionRow | undefined) => void,
+  guard?: BidGuard,
 ): Promise<PlaceBidResult> {
   return prisma.$transaction(async (tx) => {
     // Round trip 1 of 2: the row lock plus an idempotency pre-check, as one
@@ -166,6 +171,7 @@ export async function placeBidTransactionally(
     // validate() throws for every invalid case, including a missing row —
     // reaching this line means it's safe to use non-null below.
     const auction = lockedAuction as LockedAuctionRow;
+    if (guard) await guard(tx, auction);
 
     // Anti-sniping (Section 18): computed from the locked read and written
     // in the same transaction as the bid itself, so there's no window where
@@ -259,4 +265,13 @@ export async function placeBidTransactionally(
 
     return { bid: rowsWritten[0] as Bid, extended: extendedEndTime !== null };
   });
+}
+
+// The leading bid: price and leader read together, so they cannot disagree.
+export function findTopBid(auctionId: string): Promise<Bid | null> {
+  return prisma.bid.findFirst({ where: { auctionId }, orderBy: { amountCents: 'desc' } });
+}
+
+export async function hasBidFrom(auctionId: string, bidderId: string): Promise<boolean> {
+  return (await prisma.bid.findFirst({ where: { auctionId, bidderId }, select: { id: true } })) !== null;
 }

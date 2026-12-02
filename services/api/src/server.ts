@@ -5,6 +5,7 @@ import { logger } from './infrastructure/observability/logger';
 import { prisma } from './infrastructure/database/prisma';
 import { redis } from './infrastructure/redis/client';
 import { startAuctionClosingWorker, stopAuctionClosingWorker } from './infrastructure/jobs/auctionClosingWorker';
+import { startAutoBidWorker, stopAutoBidWorker } from './infrastructure/jobs/autoBidWorker';
 import {
   startOrderPaymentDeadlineWorker,
   stopOrderPaymentDeadlineWorker,
@@ -24,6 +25,7 @@ import { startAiValuationConsumer, stopAiValuationConsumer } from './modules/ai/
 
 import { paymentProvider } from './infrastructure/payments';
 import { isGroqConfigured } from './infrastructure/ai/groqClient';
+import { isGoogleConfigured } from './infrastructure/auth/googleOAuth';
 import { startShipmentSimulatorWorker, stopShipmentSimulatorWorker } from './infrastructure/jobs/shipmentSimulatorWorker';
 import { startOrderAutoConfirmWorker, stopOrderAutoConfirmWorker } from './infrastructure/jobs/orderAutoConfirmWorker';
 import { startDocumentOrphanSweeper, stopDocumentOrphanSweeper } from './infrastructure/jobs/documentOrphanSweeper';
@@ -51,7 +53,12 @@ logger.info(
     ? 'AI: Groq (listing assistant and valuation)'
     : 'AI: GROQ_API_KEY is not set; listing assistant hidden, valuation uses Ollama',
 );
+logger.info(
+  { googleSignIn: isGoogleConfigured() },
+  isGoogleConfigured() ? 'Auth: Google sign-in enabled' : 'Auth: Google sign-in not configured',
+);
 startAuctionClosingWorker();
+startAutoBidWorker();
 startOrderPaymentDeadlineWorker();
 startDocumentOrphanSweeper();
 startShipmentSimulatorWorker();
@@ -119,6 +126,7 @@ startAiValuationConsumer();
 function shutdown(signal: string): void {
   logger.info({ signal }, 'Shutting down gracefully');
   stopAuctionClosingWorker();
+  stopAutoBidWorker();
   stopOrderPaymentDeadlineWorker();
   stopDocumentOrphanSweeper();
   stopShipmentSimulatorWorker();

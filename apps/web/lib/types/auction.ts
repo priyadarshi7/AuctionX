@@ -32,7 +32,9 @@ export type Auction = {
   condition: AuctionCondition;
   images: string[];
   startingPriceCents: number;
-  reservePriceCents: number | null;
+  // The seller's confidential minimum: sent only to the seller and admins
+  // (ADR-0051), so absent for everyone else.
+  reservePriceCents?: number | null;
   currentPriceCents: number;
   status: AuctionStatus;
   startTime: string | null;

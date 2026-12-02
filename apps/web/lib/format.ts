@@ -13,3 +13,6 @@ export function formatCategory(category: string): string {
     .map((word) => word.charAt(0) + word.slice(1).toLowerCase())
     .join(' ');
 }
+
+// "$340" is said and read better than "$340.00". For the host's sentences.
+export const formatSpokenCents = (cents: number) => formatCents(cents).replace(/\.00$/, '');

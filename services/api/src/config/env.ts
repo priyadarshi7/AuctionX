@@ -201,11 +201,27 @@ const envSchema = z.object({
   // this is configuration rather than code.
   GROQ_MODEL: z.string().min(1).default('qwen/qwen3.8-27b'),
   GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+  // Speech to text for the talking host (ADR-0054).
+  GROQ_STT_MODEL: z.string().min(1).default('whisper-large-v3-turbo'),
   GROQ_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
   // Each image costs about 2,000 tokens, and the per-minute token limit is
   // small on lower tiers; two keeps one request well inside it.
   GROQ_MAX_IMAGES: z.coerce.number().int().min(0).max(3).default(2),
+  // Google sign-in (ADR-0048). Optional: without both, the button is hidden
+  // and email/password sign-in works as before. The secret is server only.
+  GOOGLE_CLIENT_ID: z.preprocess((value) => (value === '' ? undefined : value), z.string().min(1).optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess((value) => (value === '' ? undefined : value), z.string().min(1).optional()),
+  // Only needed if the address Google must send users back to differs from
+  // the one requests arrive on.
+  GOOGLE_REDIRECT_URI: z.preprocess((value) => (value === '' ? undefined : value), z.string().url().optional()),
 }).superRefine((value, ctx) => {
+  if (Boolean(value.GOOGLE_CLIENT_ID) !== Boolean(value.GOOGLE_CLIENT_SECRET)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required together, or neither.',
+      path: ['GOOGLE_CLIENT_ID'],
+    });
+  }
   // Fail fast (Section 51) on a half-configured SASL setup rather than
   // booting and only discovering the gap when Kafka first tries to connect.
   if (value.KAFKA_SASL_USERNAME && (!value.KAFKA_SASL_PASSWORD || !value.KAFKA_SSL_CA)) {

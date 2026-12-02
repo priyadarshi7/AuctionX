@@ -21,6 +21,15 @@ export function refreshRequest(): Promise<AuthSession> {
   return apiFetch<AuthSession>('/auth/refresh', { method: 'POST' });
 }
 
+// Which outside sign-in methods the API has credentials for.
+export function authProvidersRequest(): Promise<{ google: boolean }> {
+  return apiFetch<{ google: boolean }>('/auth/providers');
+}
+
+export function googleSessionRequest(code: string, verifier: string): Promise<AuthSession> {
+  return apiFetch<AuthSession>('/auth/google/session', { method: 'POST', body: { code, verifier } });
+}
+
 export function logoutRequest(): Promise<void> {
   return apiFetch<void>('/auth/logout', { method: 'POST' });
 }

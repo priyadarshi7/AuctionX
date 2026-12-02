@@ -59,7 +59,7 @@ export type RequestMeta = { userAgent?: string; ip?: string };
 // Never let a passwordHash escape this module, even accidentally via a
 // future `...user` spread — this is the one function that decides what's
 // safe to send to a client.
-function toPublicUser(user: User): PublicUser {
+export function toPublicUser(user: User): PublicUser {
   return {
     id: user.id,
     email: user.email,
@@ -138,7 +138,7 @@ const DUMMY_HASH = hashPassword('not-a-real-password-just-for-timing-safety');
 // chain has to start somewhere untainted). `refreshTokens` below has its
 // own issuing path via `rotateRefreshToken`, since a rotation must also
 // atomically revoke the token it's replacing.
-async function issueTokenPair(user: User, meta: RequestMeta): Promise<TokenPair> {
+export async function issueTokenPair(user: User, meta: RequestMeta): Promise<TokenPair> {
   const accessToken = signAccessToken({ sub: user.id, role: user.role });
   const { token: refreshToken, hash } = generateRefreshToken();
   const refreshTokenExpiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
@@ -161,7 +161,13 @@ export async function loginUser(
 ): Promise<{ user: PublicUser } & TokenPair> {
   const user = await findUserByEmail(input.email);
 
-  if (!user) {
+  //we are still verifying passwords even if user does not exist
+  //so that 'wrong password error' response time and 'email not exist' response time is same
+  //and the attacker is unable to find wether a email is registered or not by tracking response times. (user enumeration)
+  //TRADE-OFF: Real user might unable to figure if he had forgotten if he registered or not.
+  // A Google-only account has no password: indistinguishable, on purpose,
+  // from a wrong password or an unknown email.
+  if (!user || !user.passwordHash) {
     await verifyPassword(await DUMMY_HASH, input.password);
     throw new UnauthorizedError('INVALID_CREDENTIALS', 'Invalid email or password');
   }

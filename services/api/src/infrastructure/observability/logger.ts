@@ -3,7 +3,14 @@ import { env } from '../../config/env';
 
 const options: LoggerOptions = {
   level: env.LOG_LEVEL,
-  redact: ['req.headers.authorization', 'req.headers.cookie'],
+  // Credentials in either direction (Section 34): set-cookie carries refresh
+  // tokens, and a redirect's location can carry a one-time sign-in code.
+  redact: [
+    'req.headers.authorization',
+    'req.headers.cookie',
+    'res.headers["set-cookie"]',
+    'res.headers.location',
+  ],
 };
 
 if (env.NODE_ENV === 'development') {

@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/authStore';
 import { AuthShell, PasswordField } from '../components/ui/AuthShell';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/Field';
+import { GoogleSignIn } from '../components/ui/GoogleSignIn';
 import { Notice } from '../components/ui/Notice';
 
 export default function RegisterPage() {
@@ -61,6 +62,7 @@ export default function RegisterPage() {
         'One account to buy and to sell',
       ]}
     >
+      <GoogleSignIn />
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
         <TextField
           id="name"

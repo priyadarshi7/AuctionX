@@ -23,8 +23,10 @@ enum UserStatus {
 // extract modules (Section 54).
 model User {
   id           String     @id @default(uuid())
+  autoBids     AutoBid[]
   email        String     @unique
-  passwordHash String
+  // Null for an account that only signs in with Google (ADR-0048).
+  passwordHash String?
   name         String
   role         Role       @default(USER)
   status       UserStatus @default(ACTIVE)
@@ -52,8 +54,31 @@ model User {
   ordersAsSeller          Order[]                  @relation("OrdersAsSeller")
   ordersAsBuyer           Order[]                  @relation("OrdersAsBuyer")
   notifications           Notification[]
+  oauthAccounts           OAuthAccount[]
 
   @@map("users")
+}
+
+enum OAuthProvider {
+  GOOGLE
+}
+
+// An outside identity that may sign in as a user (ADR-0048). Looked up by the
+// provider's own permanent id, never by email: an email address can change
+// hands, `providerAccountId` cannot.
+model OAuthAccount {
+  id                String        @id @default(uuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          OAuthProvider
+  providerAccountId String
+
+  createdAt DateTime @default(now())
+
+  // One outside identity belongs to exactly one user; also the sign-in lookup.
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("oauth_accounts")
 }
 
 // One row per issued refresh token. tokenHash is SHA-256 of the opaque
@@ -188,9 +213,10 @@ enum AuctionCondition {
 // session artifact. A user who has ever listed an auction cannot be deleted
 // out from under that history.
 model Auction {
-  id       String @id @default(uuid())
+  id       String    @id @default(uuid())
+  autoBids AutoBid[]
   sellerId String
-  seller   User   @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  seller   User      @relation(fields: [sellerId], references: [id], onDelete: Restrict)
 
   title       String
   description String
@@ -365,7 +391,7 @@ model Order {
   // ADR-0045. Where to ship (a validated JSON object, see
   // modules/orders/address.ts); the buyer must save it before paying. Never
   // shown to anyone but the buyer and, while PAID/SHIPPED, the seller.
-  shippingAddress Json?
+  shippingAddress     Json?
   // The delivery code is derived (HMAC of orderId + version), never stored.
   // Regenerating bumps the version; attempts caps wrong guesses per version.
   deliveryOtpVersion  Int             @default(1)
@@ -703,4 +729,41 @@ model AuctionDocument {
 
   @@index([auctionId])
   @@map("auction_documents")
+}
+
+// Why an auto-bid stopped matters to its owner, so each ending is its own
+// state. Only ACTIVE ones are ever acted on (ADR-0052).
+enum AutoBidStatus {
+  ACTIVE
+  STOPPED
+  LIMIT_REACHED
+  ENDED
+  FAILED
+}
+
+// A bidder's standing instruction: "when I am not leading, bid stepCents over
+// the current price, never above maxCents". Private to that bidder.
+// One row per (auction, bidder): starting again replaces it. The bids it
+// placed remain in `bids`, so nothing about the auction's history is lost.
+model AutoBid {
+  id        String  @id @default(uuid())
+  auctionId String
+  auction   Auction @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  bidderId  String
+  bidder    User    @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  stepCents Int
+  maxCents  Int
+  status    AutoBidStatus @default(ACTIVE)
+
+  bidsPlaced         Int  @default(0)
+  lastBidAmountCents Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([auctionId, bidderId])
+  // The worker's one question: which instructions are live?
+  @@index([status])
+  @@map("auto_bids")
 }

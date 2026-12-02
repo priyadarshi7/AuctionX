@@ -22,8 +22,10 @@ export type ListingDraft = {
   images: string[];
 };
 
-export function getAiStatusRequest(accessToken: string): Promise<{ listingAssistant: boolean }> {
-  return apiFetch<{ listingAssistant: boolean }>('/ai/status', { accessToken });
+export type AiStatus = { listingAssistant: boolean; auctionAgent: boolean; voiceTranscription?: boolean };
+
+export function getAiStatusRequest(accessToken: string): Promise<AiStatus> {
+  return apiFetch<AiStatus>('/ai/status', { accessToken });
 }
 
 export function suggestListingRequest(

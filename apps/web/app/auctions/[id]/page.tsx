@@ -17,6 +17,8 @@ import { ButtonLink } from '../../components/ui/Button';
 import { Notice } from '../../components/ui/Notice';
 import { PageMessage, Skeleton } from '../../components/ui/Page';
 import { AuctionStatusPill } from '../../components/ui/StatusPill';
+import { AuctionHost } from './AuctionHost';
+import { AutoBidPanel } from './AutoBidPanel';
 import { BidForm } from './BidForm';
 import { BidLedger } from './BidLedger';
 import { Gallery } from './Gallery';
@@ -32,13 +34,11 @@ export default function AuctionDetailPage() {
   const authStatus = useAuthStore((state) => state.status);
 
   const auctionQuery = useQuery({
-    // accessToken is part of the key, not just an argument: SilentRefresh
-    // (app/providers.tsx) resolves the token asynchronously on mount, racing
-    // with this query. Without the token in the key, a DRAFT auction fetched
-    // before the token arrives would 404 once and never automatically
-    // retry — the key must change from (id, null) to (id, token) for
-    // react-query to treat it as a new query and refetch.
-    queryKey: ['auctions', 'detail', auctionId, accessToken],
+    // The viewer is part of the key: the session resolves after this query
+    // first runs, and a DRAFT fetched before then would 404 and never retry.
+    // Not the token, which is replaced every few minutes (ADR-0050) — that
+    // would blank the page each time.
+    queryKey: ['auctions', 'detail', auctionId, user?.id ?? null],
     queryFn: () => getAuctionRequest(auctionId, accessToken),
   });
 
@@ -51,9 +51,10 @@ export default function AuctionDetailPage() {
   });
 
   // Live updates arrive as a WebSocket signal (ADR-0020/0021) that
-  // invalidates these same two query keys. Only connects while ACTIVE —
-  // nothing changes on any other status worth watching live.
-  useAuctionSocket(auctionId, auctionQuery.data?.auction.status === 'ACTIVE', accessToken);
+  // invalidates these same two query keys. Connects while ACTIVE or PAUSED:
+  // a paused auction can resume while someone is watching (ADR-0049).
+  const status = auctionQuery.data?.auction.status;
+  useAuctionSocket(auctionId, status === 'ACTIVE' || status === 'PAUSED');
 
   if (auctionQuery.isLoading) {
     return (
@@ -128,6 +129,10 @@ export default function AuctionDetailPage() {
             </div>
             <h1 className="text-4xl font-medium leading-[1.06] tracking-tight sm:text-5xl">{auction.title}</h1>
           </div>
+
+          {!preLive && (
+            <AuctionHost key={auction.id} auction={auction} bids={bidsQuery.data?.bids} />
+          )}
 
           {/* DRAFT has no real price/schedule yet (startingPriceCents is a
               placeholder until SetPriceAndPublishPanel sets one) — this
@@ -207,6 +212,16 @@ export default function AuctionDetailPage() {
                 </div>
               )}
             </div>
+          )}
+
+          {!preLive && accessToken && user && !isSeller && (
+            <AutoBidPanel
+              key={`${auction.id}:${user.id}`}
+              auction={auction}
+              userId={user.id}
+              accessToken={accessToken}
+              isLeading={iAmLeading}
+            />
           )}
 
           {/* Seller-only, and only while DRAFT (ADR-0032 + real usage

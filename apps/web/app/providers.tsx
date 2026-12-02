@@ -2,35 +2,21 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { refreshRequest } from '@/lib/auth';
+import { renewSession } from '@/lib/session';
+import { renewalDelayMs } from '@/lib/sessionTiming';
 import { useAuthStore } from '@/store/authStore';
 
-// Runs once when the app loads: the access token lives only in memory
-// (store/authStore.ts) and is gone after a hard reload, but the httpOnly
-// refresh cookie survives — so this silently exchanges it for a fresh
-// access token, recovering the session without the user re-entering
-// credentials. A failure here (no cookie, or an expired/reused one) just
-// means "not logged in," not an error to surface.
-function SilentRefresh({ children }: { children: React.ReactNode }) {
+// How soon to try again after a renewal fails for a passing reason.
+const RENEW_RETRY_MS = 30_000;
+
+// The access token lives only in memory (store/authStore.ts) and lasts 15
+// minutes, while the httpOnly refresh cookie lasts much longer. This recovers
+// the session on page load and renews the token before it runs out (ADR-0050).
+function SessionKeeper({ children }: { children: React.ReactNode }) {
   const setChecking = useAuthStore((state) => state.setChecking);
-  const setSession = useAuthStore((state) => state.setSession);
   const clearSession = useAuthStore((state) => state.clearSession);
-  // Guards against React's Strict Mode deliberately mounting this effect
-  // twice in development. Most effects are fine to fire twice — this one
-  // genuinely isn't: refresh tokens ROTATE on every use (ADR-0004), so two
-  // near-simultaneous calls both present the SAME pre-rotation cookie: the
-  // first rotates it successfully, the second — presenting a token that's
-  // now already used — trips reuse detection and revokes the WHOLE session
-  // family as a suspected-theft signal. Caught during manual testing, not
-  // by inspection: a freshly-logged-in user was silently logged back out
-  // with no visible error.
-  //
-  // This ref only prevents THIS component instance from firing twice — it
-  // does NOT protect against the equivalent real-world case of two browser
-  // tabs opened moments apart, which are separate page loads with no
-  // shared memory to guard with. That's a genuinely distinct, still-open
-  // gap in the backend's rotation logic itself (ADR-0004), not something
-  // fixable from one component.
+  const accessToken = useAuthStore((state) => state.accessToken);
+  // React's Strict Mode mounts effects twice in development; once is enough.
   const hasStarted = useRef(false);
 
   useEffect(() => {
@@ -38,10 +24,37 @@ function SilentRefresh({ children }: { children: React.ReactNode }) {
     hasStarted.current = true;
 
     setChecking();
-    refreshRequest()
-      .then((session) => setSession(session.user, session.accessToken))
-      .catch(() => clearSession());
-  }, [setChecking, setSession, clearSession]);
+    // A failure here just means "not logged in", not an error to surface.
+    renewSession().catch(() => clearSession());
+  }, [setChecking, clearSession]);
+
+  useEffect(() => {
+    const delay = accessToken ? renewalDelayMs(accessToken) : null;
+    if (delay === null) return;
+    const dueAt = Date.now() + delay;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const renew = () => {
+      renewSession().catch(() => {
+        if (!cancelled) timer = setTimeout(renew, RENEW_RETRY_MS);
+      });
+    };
+    timer = setTimeout(renew, delay);
+    // Timers stall while a laptop sleeps or a tab is frozen: check on return.
+    const renewIfDue = () => {
+      if (document.visibilityState !== 'visible' || Date.now() < dueAt) return;
+      clearTimeout(timer);
+      renew();
+    };
+    document.addEventListener('visibilitychange', renewIfDue);
+    window.addEventListener('online', renewIfDue);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', renewIfDue);
+      window.removeEventListener('online', renewIfDue);
+    };
+  }, [accessToken]);
 
   return <>{children}</>;
 }
@@ -56,7 +69,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <SilentRefresh>{children}</SilentRefresh>
+      <SessionKeeper>{children}</SessionKeeper>
     </QueryClientProvider>
   );
 }

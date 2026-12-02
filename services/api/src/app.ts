@@ -15,6 +15,8 @@ import { documentRoutes } from './modules/documents/routes';
 import { authRoutes } from './modules/auth/routes';
 import { auctionRoutes } from './modules/auctions/routes';
 import { bidRoutes } from './modules/bids/routes';
+import { autoBidRoutes } from './modules/autobids/routes';
+import { agentRoutes } from './modules/agent/routes';
 import { uploadRoutes } from './modules/uploads/routes';
 import { orderRoutes } from './modules/orders/routes';
 import { paymentWebhookRoutes } from './modules/payments/routes';
@@ -22,6 +24,7 @@ import { notificationRoutes } from './modules/notifications/routes';
 import { searchRoutes } from './modules/search/routes';
 import { aiValuationRoutes } from './modules/ai/routes';
 import { aiListingRoutes } from './modules/ai/listingRoutes';
+import { voiceRoutes } from './modules/voice/routes';
 import { TRUSTED_PROXIES } from './config/trustedProxies';
 
 export function createApp(): Express {
@@ -50,6 +53,13 @@ export function createApp(): Express {
   app.use(
     pinoHttp({
       logger,
+      // Google puts a one-time sign-in code in the callback's query string.
+      serializers: {
+        req: (req: { url?: string; query?: unknown }) =>
+          req.url?.startsWith('/api/v1/auth/google/callback')
+            ? { ...req, url: '/api/v1/auth/google/callback', query: undefined }
+            : req,
+      },
       // The address rate limits are counted against, so it can be checked in
       // production logs (ADR-0047).
       customProps: (req) => ({ clientIp: (req as Request).ip }),
@@ -66,7 +76,7 @@ export function createApp(): Express {
   // (Section 70). A dependency outage should not make Kubernetes kill and
   // restart a perfectly healthy process.
   app.get('/liveness', (_req, res) => {
-    res.status(200).json({ status: 'ok' });
+    return res.status(200).json({ status: 'ok' });
   });
 
   // Readiness: "can this instance currently serve traffic?" Unlike
@@ -77,10 +87,10 @@ export function createApp(): Express {
   app.get('/readiness', async (_req, res) => {
     try {
       await prisma.$queryRaw`SELECT 1`;
-      res.status(200).json({ status: 'ok' });
+      return res.status(200).json({ status: 'ok' });
     } catch (err) {
       logger.error({ err }, 'Readiness check failed: database unreachable');
-      res.status(503).json({ status: 'unavailable' });
+      return res.status(503).json({ status: 'unavailable' });
     }
   });
 
@@ -92,6 +102,8 @@ export function createApp(): Express {
   app.use('/api/v1/admin', adminRoutes);
   app.use('/api/v1/auctions', auctionRoutes);
   app.use('/api/v1/auctions/:auctionId/bids', bidRoutes);
+  app.use('/api/v1/auctions/:auctionId/auto-bid', autoBidRoutes);
+  app.use('/api/v1/auctions/:auctionId/agent', agentRoutes);
   app.use('/api/v1/auctions/:auctionId/documents', documentRoutes);
   app.use('/api/v1/uploads', uploadRoutes);
   app.use('/api/v1/orders', orderRoutes);
@@ -99,6 +111,7 @@ export function createApp(): Express {
   app.use('/api/v1/search', searchRoutes);
   app.use('/api/v1/auctions/:auctionId/valuation', aiValuationRoutes);
   app.use('/api/v1/ai', aiListingRoutes);
+  app.use('/api/v1/voice', voiceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

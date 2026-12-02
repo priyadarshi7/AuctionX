@@ -13,6 +13,8 @@ function deriveWsUrl(): string {
 
 const BASE_RECONNECT_DELAY_MS = 2_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+// The gateway's close code for a token it will not accept.
+const CLOSE_INVALID_TOKEN = 4002;
 
 function isNotificationMessage(data: unknown): data is { type: 'notification.new' } {
   return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === 'notification.new';
@@ -50,7 +52,6 @@ export function useNotificationSocket(enabled: boolean, accessToken: string | nu
       ws = new WebSocket(deriveWsUrl());
 
       ws.addEventListener('open', () => {
-        reconnectAttempt = 0;
         ws?.send(JSON.stringify({ type: 'auth', accessToken }));
       });
 
@@ -61,6 +62,13 @@ export function useNotificationSocket(enabled: boolean, accessToken: string | nu
         } catch {
           return;
         }
+        // Connected only once the server has accepted the token.
+        if ((parsed as { type?: unknown } | null)?.type === 'auth.ok') {
+          reconnectAttempt = 0;
+          // Anything sent while reconnecting (including after a token renewal)
+          // was missed, so fetch once.
+          void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+        }
         if (isNotificationMessage(parsed)) {
           void queryClient.invalidateQueries({ queryKey: ['notifications'] });
         }
@@ -69,8 +77,10 @@ export function useNotificationSocket(enabled: boolean, accessToken: string | nu
       // Same reconnect-with-backoff reasoning as useAuctionSocket — a
       // dropped connection must not silently end live notification
       // delivery for the rest of the session.
-      ws.addEventListener('close', () => {
-        if (closedByCleanup) {
+      ws.addEventListener('close', (event) => {
+        // A refused token stays refused, so retrying it would loop for ever.
+        // A new token restarts this effect.
+        if (closedByCleanup || event.code === CLOSE_INVALID_TOKEN) {
           return;
         }
         const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** reconnectAttempt, MAX_RECONNECT_DELAY_MS);

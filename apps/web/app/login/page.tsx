@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/authStore';
 import { AuthShell, PasswordField } from '../components/ui/AuthShell';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/Field';
+import { GoogleSignIn } from '../components/ui/GoogleSignIn';
 import { Notice } from '../components/ui/Notice';
 
 export default function LoginPage() {
@@ -59,6 +60,7 @@ export default function LoginPage() {
         'Pay and track every order in one place',
       ]}
     >
+      <GoogleSignIn />
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
         <TextField
           id="email"

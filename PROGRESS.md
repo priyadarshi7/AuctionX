@@ -114,6 +114,79 @@ mid-session; still open whenever convenient.
   production (no `trust proxy`, so `req.ip` was the proxy). Trusted proxy
   ranges added; token refresh and the AI review got their own IP limits. After
   deploying, check `clientIp` in Render logs shows a real public address.
+- **AUTH-GOOGLE (ADR-0048), 2026-11-28:** "Continue with Google" on login and
+  register (authorization code + PKCE, one-time handoff code, account linking
+  rules). Migration `20261128000000_google_sign_in` applied locally, **not yet
+  in production**. Also stopped request logs recording refresh tokens. 344 of
+  345 backend tests pass (same notification test). A real Google consent has
+  not been completed yet.
+- **HOST-001 (ADR-0049), 2026-11-30:** started the voiced auction host. Done:
+  SVG auctioneer with nine moods, a `Speaker` interface, and a development-only
+  `/host-preview` page. The browser voice is the default (starts in under 1 s);
+  the Kokoro on-device voice proved too slow on CPU and garbled on this
+  machine's GPU, so it is opt-in in the preview only. Go migration dropped by
+  developer choice. Look and voice approved.
+- **HOST-002 (ADR-0049), 2026-11-30:** the host now presents live auctions on
+  the auction page (welcome, bids, outbid, extension, pause, countdown,
+  result), captions always, voice opt-in. Verified locally in headless Chrome
+  through a full sale on a production build; `npm test` in `apps/web` (19
+  tests). **Next:** private Q&A, voice bidding with confirmation, then
+  server-side auto-bid. Not committed.
+- **Open, found 2026-11-30:** (1) public auction endpoints expose
+  `reservePriceCents`; (2) `npm audit` critical advisories in `next` 16.3.5
+  and `proxy-addr` 2.0.7.
+- **HOST-003, 2026-11-30:** new bids cut off the host's introduction; the
+  voice choice is remembered (20 web tests).
+- **Fixed 2026-11-30:** an expired access token made both live sockets
+  reconnect in a loop, and the new refetch on reconnect exhausted the API rate
+  limit. **Still open:** an anonymous viewer's limit (60 requests a minute, two
+  per bid) is low for a busy auction.
+- **AUTH-009 (ADR-0050), 2026-11-30:** the web app renews the access token
+  before it expires, one tab at a time, and repeats a request refused as
+  expired. Verified in headless Chrome.
+- **SEC-001 (ADR-0051), 2026-11-30:** the reserve price is sent only to the
+  seller and admins (new test; 141 of 142 auction/admin/bid/search tests passed
+  with the dev API running, the other passes alone). No migration.
+- **Still open from the list above:** only the `next` and `proxy-addr`
+  advisories.
+- **AUTOBID-001 (ADR-0052), 2026-11-30:** auto-bidding, step 1 of the host as an
+  agent. "Bid $X over each outbid, up to $Y", with start and stop on the auction
+  page. A 2-second worker bids through the normal bid path; Stop and price moves
+  are re-checked inside the bid transaction. Migration
+  `20261130000000_auto_bids` applied locally only. 372 of 373 backend tests
+  (same notification test), 24 web tests, verified in headless Chrome. Not
+  committed. **Next:** step 2, talking to it (speech and typing → Groq turns it
+  into a command the user confirms; questions answered privately).
+  Concept covered: standing instructions, decision as a pure function,
+  re-checking under a row lock, idempotency keys for a worker.
+- **AGENT-001 (ADR-0053), 2026-11-30:** step 2, talking to the host by speech
+  (browser recogniser) or typing. `POST /auctions/:id/agent`: Groq reads the
+  message into an intent and amounts, code builds a proposal the bidder
+  confirms, answers about the sale are templates from the database, item
+  questions use a second call that sees only the public listing. A plain "stop"
+  skips the model. No migration, no new env var (uses `GROQ_API_KEY`). The real
+  model read 20 of 20 sample phrases as expected; verified in headless Chrome
+  with a faked microphone. **Real microphone not yet tested.** Not committed.
+  Concept covered: LLM as parser not actor, human confirmation, isolating
+  untrusted text from the command path.
+- **VOICE-001 (ADR-0054), 2026-12-01:** hands-free voice, step 1 of the voice
+  agent plan. Silero voice detection in the browser (new dependency
+  `@ricky0123/vad-web` 0.0.31; its files are copied to `public/vad/` before
+  `dev` and `build`), `POST /voice/transcriptions` (Whisper on Groq, optional
+  `GROQ_STT_MODEL`, no migration), barge-in with an off switch, echo and
+  confirm-over-host rules, per-reply timing, dev-only `/voice-lab`. 406 of 407
+  backend tests (same notification test), 37 web tests, web build passes.
+  Verified in headless Chrome with synthesised speech and the real models.
+  **Pending: the user's echo test on `/voice-lab` and a real-microphone run**;
+  barge-in's default depends on it. Not committed. **Next:** step 2, memory and
+  read-only tools; then strategies, then a recorded evaluation set. The user
+  asked for all code to be written, with a walkthrough.
+  Concept covered: voice activity detection, turn detection, barge-in, echo,
+  audio as PCM/WAV, treating transcripts as untrusted.
+- **Fixed 2026-11-30:** the animated price froze after a live bid in
+  development. The vendored `NumberTicker` cancelled its paint on effect
+  cleanup without clearing its "scheduled" flag (local patch in
+  `components/wensity/count-up-animation.tsx`).
 - **Local ports moved** to avoid other projects: s3mock `9190`, Redpanda `9192`.
 - **Tests:** 320 of 321 backend tests pass; web `next build` passes. The failure
   is `notifications.test.ts` PAYMENT_RECEIVED: it pays without saving a delivery

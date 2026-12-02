@@ -37,3 +37,6 @@ backups/
 
 # Misc
 *.tsbuildinfo
+
+# Voice detector files, copied from node_modules before dev and build
+apps/web/public/vad/

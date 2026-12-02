@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import { env } from '../../config/env';
 import { logger } from '../observability/logger';
 
@@ -57,14 +57,25 @@ export async function toImageUrl(url: string): Promise<string | null> {
 
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
-async function complete(system: string, content: ContentPart[], logEvent: string): Promise<string> {
+// Logs a refused request and says which kind of failure it was.
+async function httpFailure(res: Response, model: string, logEvent: string): Promise<GroqError> {
+  // Anything shaped like a key is masked before it can reach the logs.
+  const detail = (await res.text().catch(() => '')).slice(0, 500).replace(/gsk_[A-Za-z0-9_-]+/g, '[redacted]');
+  logger.warn({ status: res.status, detail, model }, `${logEvent}.http_error`);
+  // No automatic retry on 429: the quota is shared, and retrying at once
+  // only spends more of it (Section 41).
+  if (res.status === 429) return new GroqError('rate_limited');
+  return new GroqError(res.status >= 500 ? 'unavailable' : 'rejected');
+}
+
+async function complete(system: string, content: ContentPart[], logEvent: string, timeoutMs: number): Promise<string> {
   let res: Response;
   try {
     res = await fetch(`${env.GROQ_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.GROQ_API_KEY}` },
       // Section 67: never wait forever on another service.
-      signal: AbortSignal.timeout(env.GROQ_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: env.GROQ_MODEL,
         messages: [
@@ -84,15 +95,7 @@ async function complete(system: string, content: ContentPart[], logEvent: string
     throw new GroqError('unavailable');
   }
 
-  if (!res.ok) {
-    // Anything shaped like a key is masked before it can reach the logs.
-    const detail = (await res.text().catch(() => '')).slice(0, 500).replace(/gsk_[A-Za-z0-9_-]+/g, '[redacted]');
-    logger.warn({ status: res.status, detail, model: env.GROQ_MODEL }, `${logEvent}.http_error`);
-    // No automatic retry on 429: the quota is shared, and retrying at once
-    // only spends more of it (Section 41).
-    if (res.status === 429) throw new GroqError('rate_limited');
-    throw new GroqError(res.status >= 500 ? 'unavailable' : 'rejected');
-  }
+  if (!res.ok) throw await httpFailure(res, env.GROQ_MODEL, logEvent);
 
   const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   return body.choices?.[0]?.message?.content ?? '';
@@ -115,6 +118,8 @@ export async function groqJson<T>(args: {
   imageUrls: string[];
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   logEvent: string;
+  // For callers with someone waiting in a conversation.
+  timeoutMs?: number;
 }): Promise<T> {
   if (!isGroqConfigured()) throw new GroqError('not_configured');
 
@@ -127,9 +132,60 @@ export async function groqJson<T>(args: {
   ];
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const parsed = tryParse(await complete(args.system, content, args.logEvent), args.schema);
+    const raw = await complete(args.system, content, args.logEvent, args.timeoutMs ?? env.GROQ_TIMEOUT_MS);
+    const parsed = tryParse(raw, args.schema);
     if (parsed !== null) return parsed;
     logger.warn({ attempt, model: env.GROQ_MODEL }, `${args.logEvent}.unparseable_response`);
   }
   throw new GroqError('bad_output');
+}
+
+// What Whisper returns for each stretch of audio, with how sure it was.
+const transcriptionSchema = z.object({
+  segments: z.array(
+    z.object({
+      text: z.string(),
+      no_speech_prob: z.number(),
+      avg_logprob: z.number(),
+      compression_ratio: z.number(),
+    }),
+  ),
+});
+
+export type TranscriptSegment = z.infer<typeof transcriptionSchema>['segments'][number];
+
+// Speech to text (ADR-0054). One finished clip in, its segments out.
+export async function groqTranscribe(args: {
+  wav: Buffer;
+  // Context that helps with unusual words. Not an instruction.
+  prompt: string;
+  timeoutMs: number;
+}): Promise<TranscriptSegment[]> {
+  if (!isGroqConfigured()) throw new GroqError('not_configured');
+
+  const form = new FormData();
+  form.set('file', new Blob([new Uint8Array(args.wav)], { type: 'audio/wav' }), 'speech.wav');
+  form.set('model', env.GROQ_STT_MODEL);
+  form.set('language', 'en');
+  form.set('response_format', 'verbose_json');
+  form.set('temperature', '0');
+  form.set('prompt', args.prompt);
+
+  let res: Response;
+  try {
+    res = await fetch(`${env.GROQ_BASE_URL}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.GROQ_API_KEY}` },
+      signal: AbortSignal.timeout(args.timeoutMs),
+      body: form,
+    });
+  } catch (err) {
+    logger.warn({ err }, 'ai.groq.transcribe.unreachable');
+    throw new GroqError('unavailable');
+  }
+  if (!res.ok) throw await httpFailure(res, env.GROQ_STT_MODEL, 'ai.groq.transcribe');
+
+  const parsed = transcriptionSchema.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new GroqError('bad_output');
+  return parsed.data.segments;
 }

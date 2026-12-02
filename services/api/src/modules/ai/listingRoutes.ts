@@ -16,7 +16,8 @@ export const aiListingRoutes = Router();
 // Lets the web app hide the button instead of offering something that cannot
 // work.
 aiListingRoutes.get('/status', authenticate, (_req, res) => {
-  res.status(200).json({ listingAssistant: isGroqConfigured() });
+  const on = isGroqConfigured();
+  res.status(200).json({ listingAssistant: on, auctionAgent: on, voiceTranscription: on });
 });
 
 // Synchronous on purpose (Section 57): a person is waiting for the answer,

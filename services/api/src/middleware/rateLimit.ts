@@ -141,6 +141,16 @@ export const refreshRateLimit = rateLimit({
   keyBy: (req) => `ip:${req.ip ?? 'unknown'}`,
 });
 
+// One Google sign-in is three requests (start, callback, session), and none
+// involves guessing a secret, so this is looser than authRateLimit and keeps
+// its own budget.
+export const googleSignInRateLimit = rateLimit({
+  windowSeconds: 15 * 60,
+  max: isTestEnv ? TEST_ENV_MAX : 45,
+  keyPrefix: 'auth-google',
+  keyBy: (req) => `ip:${req.ip ?? 'unknown'}`,
+});
+
 // forgot-password gets its OWN pair, not authRateLimit reused, because it
 // has a distinct abuse shape: someone spamming reset requests at one victim
 // email from many different IPs would sail straight through an IP-only
@@ -249,6 +259,54 @@ export const aiListingGlobalRateLimit = rateLimit({
   windowSeconds: 60 * 60,
   max: isTestEnv ? TEST_ENV_MAX : 60,
   keyPrefix: 'ai-listing-global',
+  keyBy: () => 'all',
+});
+
+// Talking to the auction host (ADR-0053) spends the same shared Groq quota, in
+// short bursts, so it has the same three ceilings at conversational sizes.
+// Stopping an auto-bid does not pass through these.
+export const agentRateLimit = rateLimit({
+  windowSeconds: 5 * 60,
+  max: isTestEnv ? TEST_ENV_MAX : 20,
+  keyPrefix: 'agent',
+  keyBy: (req) => `user:${req.user?.id ?? 'unknown'}`,
+});
+
+export const agentIpRateLimit = rateLimit({
+  windowSeconds: 60 * 60,
+  max: isTestEnv ? TEST_ENV_MAX : 100,
+  keyPrefix: 'agent-ip',
+  keyBy: (req) => `ip:${req.ip ?? 'unknown'}`,
+});
+
+export const agentGlobalRateLimit = rateLimit({
+  windowSeconds: 60 * 60,
+  max: isTestEnv ? TEST_ENV_MAX : 500,
+  keyPrefix: 'agent-global',
+  keyBy: () => 'all',
+});
+
+// Transcribing speech (ADR-0054) has its own model quota: Groq documents 20
+// requests a minute for the whole account, so the deployment ceiling sits
+// under it and one hands-free listener cannot take all of it.
+export const voiceRateLimit = rateLimit({
+  windowSeconds: 60,
+  max: isTestEnv ? TEST_ENV_MAX : 12,
+  keyPrefix: 'voice',
+  keyBy: (req) => `user:${req.user?.id ?? 'unknown'}`,
+});
+
+export const voiceIpRateLimit = rateLimit({
+  windowSeconds: 60 * 60,
+  max: isTestEnv ? TEST_ENV_MAX : 200,
+  keyPrefix: 'voice-ip',
+  keyBy: (req) => `ip:${req.ip ?? 'unknown'}`,
+});
+
+export const voiceGlobalRateLimit = rateLimit({
+  windowSeconds: 60,
+  max: isTestEnv ? TEST_ENV_MAX : 18,
+  keyPrefix: 'voice-global',
   keyBy: () => 'all',
 });
 

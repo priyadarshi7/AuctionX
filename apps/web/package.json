@@ -3,14 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/copy-vad-assets.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/copy-vad-assets.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test lib/host/host.test.ts lib/sessionTiming.test.ts lib/agentCommands.test.ts lib/voice/voice.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@hookform/resolvers": "^3.9.1",
+    "@ricky0123/vad-web": "0.0.31",
     "@tabler/icons-react": "^3.53.0",
     "@tanstack/react-query": "^5.62.7",
     "clsx": "^2.1.1",

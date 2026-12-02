@@ -9,6 +9,7 @@ import {
   publishExistingAuction,
   startExistingAuction,
   submitExistingAuction,
+  toAuctionView,
   updateExistingAuction,
   withdrawExistingAuction,
 } from './service';
@@ -51,7 +52,7 @@ export async function listAuctionsHandler(
   try {
     const query = req.validatedQuery as ListAuctionsQuery;
     const result = await listPublicAuctions(req.user, query);
-    res.status(200).json(result);
+    res.status(200).json({ ...result, auctions: result.auctions.map((auction) => toAuctionView(auction, req.user)) });
   } catch (err) {
     next(err);
   }
@@ -60,7 +61,7 @@ export async function listAuctionsHandler(
 export async function getAuctionHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const auction = await getAuctionForViewer(req.user, req.params.id as string);
-    res.status(200).json({ auction });
+    res.status(200).json({ auction: toAuctionView(auction, req.user) });
   } catch (err) {
     next(err);
   }

@@ -656,6 +656,12 @@ function NumberTickerEngine({
   React.useEffect(
     () => () => {
       cancelFrame(process);
+      // Local fix (AuctionX), keep when updating this vendored file: a paint
+      // cancelled here never runs, so the flag must be cleared with it. React
+      // runs this cleanup and then reuses the component (Strict Mode in
+      // development, or a hidden-then-shown tree); a flag left true blocks
+      // every later paint and the digits freeze mid-roll.
+      scheduledRef.current = false;
       for (const col of columnsRef.current.values()) col.turns.stop();
       signRef.current?.presence.stop();
     },

@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '@/store/authStore';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -23,6 +24,13 @@ function isAuctionChangedMessage(data: unknown): data is { type: 'auction.change
   return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === 'auction.changed';
 }
 
+// The gateway's close code for a token it will not accept.
+const CLOSE_INVALID_TOKEN = 4002;
+
+function isSubscribedMessage(data: unknown): data is { type: 'subscribed' } {
+  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === 'subscribed';
+}
+
 // Live updates for one auction's detail page — replaces ADR-0016's 5s-poll
 // stand-in now that the backend's WebSocket gateway (ADR-0020/0021) exists.
 // The message this channel carries has no auction data in it at all, only a
@@ -31,11 +39,11 @@ function isAuctionChangedMessage(data: unknown): data is { type: 'auction.change
 // existing REST fetch logic (and its visibility rules, ADR-0008) stay the
 // single source of truth for what the data actually looks like.
 //
-// Deliberately connects even for an anonymous viewer (`accessToken` may be
-// null): `GET /auctions/:id` is public, and the gateway doesn't require
+// Deliberately connects even for an anonymous viewer (there may be no access
+// token): `GET /auctions/:id` is public, and the gateway doesn't require
 // authentication to subscribe (ADR-0021) — an anonymous visitor watching a
 // live auction is a real, intended use case (Section 1), not an edge case.
-export function useAuctionSocket(auctionId: string, enabled: boolean, accessToken: string | null): void {
+export function useAuctionSocket(auctionId: string, enabled: boolean): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -47,17 +55,27 @@ export function useAuctionSocket(auctionId: string, enabled: boolean, accessToke
     let reconnectAttempt = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let ws: WebSocket | undefined;
+    // Set once the server refuses the token (it expires after 15 minutes).
+    // Watching needs no sign-in, so the retry goes without it.
+    let tokenRefused = false;
+    let wasDisconnected = false;
+
+    function refetch(): void {
+      void queryClient.invalidateQueries({ queryKey: ['auctions', 'detail', auctionId] });
+      void queryClient.invalidateQueries({ queryKey: ['auctions', 'bids', auctionId] });
+    }
 
     function connect(): void {
       ws = new WebSocket(deriveWsUrl());
 
       ws.addEventListener('open', () => {
-        reconnectAttempt = 0;
         // Best-effort identification only — never a precondition for
         // subscribing (ADR-0021). Sent before `subscribe` purely so the
         // connection is attributable in server logs from the start if it IS
         // going to identify itself at all.
-        if (accessToken) {
+        // Read at connect time, so a renewed token does not drop the connection.
+        const { accessToken } = useAuthStore.getState();
+        if (accessToken && !tokenRefused) {
           ws?.send(JSON.stringify({ type: 'auth', accessToken }));
         }
         ws?.send(JSON.stringify({ type: 'subscribe', auctionId }));
@@ -71,8 +89,15 @@ export function useAuctionSocket(auctionId: string, enabled: boolean, accessToke
           return;
         }
         if (isAuctionChangedMessage(parsed) && parsed.auctionId === auctionId) {
-          void queryClient.invalidateQueries({ queryKey: ['auctions', 'detail', auctionId] });
-          void queryClient.invalidateQueries({ queryKey: ['auctions', 'bids', auctionId] });
+          refetch();
+        } else if (isSubscribedMessage(parsed)) {
+          // Only a confirmed subscription counts as connected: an opened
+          // socket the server then closes must keep backing off, not restart
+          // from the shortest delay (and refetch) every time.
+          reconnectAttempt = 0;
+          // Changes made while disconnected sent no signal we could hear.
+          if (wasDisconnected) refetch();
+          wasDisconnected = false;
         }
       });
 
@@ -85,10 +110,12 @@ export function useAuctionSocket(auctionId: string, enabled: boolean, accessToke
       // no visible error to explain why. Capped exponential backoff (2s,
       // 4s, 8s... up to 30s) avoids hammering the server with reconnect
       // attempts if it's down for longer than a moment.
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', (event) => {
         if (closedByCleanup) {
           return;
         }
+        if (event.code === CLOSE_INVALID_TOKEN) tokenRefused = true;
+        wasDisconnected = true;
         const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** reconnectAttempt, MAX_RECONNECT_DELAY_MS);
         reconnectAttempt += 1;
         reconnectTimer = setTimeout(connect, delay);
@@ -104,5 +131,5 @@ export function useAuctionSocket(auctionId: string, enabled: boolean, accessToke
       }
       ws?.close();
     };
-  }, [auctionId, enabled, accessToken, queryClient]);
+  }, [auctionId, enabled, queryClient]);
 }

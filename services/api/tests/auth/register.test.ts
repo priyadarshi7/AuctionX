@@ -40,7 +40,7 @@ describe('POST /api/v1/auth/register', () => {
 
     const stored = await prisma.user.findUniqueOrThrow({ where: { email } });
     expect(stored.passwordHash).not.toBe('correct-horse-battery');
-    await expect(verifyPassword(stored.passwordHash, 'correct-horse-battery')).resolves.toBe(true);
+    await expect(verifyPassword(stored.passwordHash ?? '', 'correct-horse-battery')).resolves.toBe(true);
   });
 
   it('normalizes email to lowercase', async () => {

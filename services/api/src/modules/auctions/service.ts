@@ -32,9 +32,17 @@ import type {
 
 export type RequestingUser = { id: string; role: Role } | undefined;
 
-// No PublicAuction mapper here, unlike auth's toPublicUser — an Auction has
-// no secret field to strip. sellerId is a public fact about a listing, not
-// a credential.
+export type AuctionView = Omit<Auction, 'reservePriceCents'> & { reservePriceCents?: number | null };
+
+// The one confidential field on a listing: the reserve is the seller's private
+// minimum, so only they and admins receive it (ADR-0051). Applied to what the
+// public endpoints send; code inside the API keeps the full row. Left out
+// altogether rather than sent as null, which would read as "no reserve".
+export function toAuctionView(auction: Auction, viewer: RequestingUser): AuctionView {
+  if (viewer && (viewer.role === 'ADMIN' || viewer.id === auction.sellerId)) return auction;
+  const { reservePriceCents: _reservePriceCents, ...visible } = auction;
+  return visible;
+}
 export async function createNewAuction(sellerId: string, input: CreateAuctionInput): Promise<Auction> {
   // Soft email-verification gate (real product discussion, 2026-09-30):
   // browsing and logging in never require verification, but selling does.

@@ -37,19 +37,44 @@ function buildQueryString(query: ApiFetchOptions['query']): string {
   return qs ? `?${qs}` : '';
 }
 
+type TokenRenewer = (expiredToken: string) => Promise<string | null>;
+let renewToken: TokenRenewer | null = null;
+
+// Registered by lib/session.ts. Injected rather than imported because the
+// session code itself makes its requests through this file.
+export function setTokenRenewer(renewer: TokenRenewer): void {
+  renewToken = renewer;
+}
+
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  try {
+    return await send<T>(path, options);
+  } catch (error) {
+    // An expired token is refused before the API does anything (ADR-0050), so
+    // repeating the request once with a new token cannot duplicate an action.
+    const expired = error instanceof ApiError && error.code === 'TOKEN_EXPIRED';
+    if (!expired || !options.accessToken || !renewToken) throw error;
+    const accessToken = await renewToken(options.accessToken);
+    if (!accessToken) throw error;
+    return send<T>(path, { ...options, accessToken });
+  }
+}
+
 // credentials: 'include' on every call, not just auth ones — the refresh
 // cookie is httpOnly and scoped to /api/v1/auth (services/api's
 // controller.ts) regardless of what this client sends, so it costs nothing
 // to always include it and avoids a second code path to remember.
-export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+async function send<T>(path: string, options: ApiFetchOptions): Promise<T> {
+  // A Blob (recorded audio) is sent as it is; anything else as JSON.
+  const file = typeof Blob !== 'undefined' && options.body instanceof Blob ? options.body : null;
   const res = await fetch(`${API_BASE_URL}${path}${buildQueryString(options.query)}`, {
     method: options.method ?? 'GET',
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      'Content-Type': file?.type ?? 'application/json',
       ...(options.accessToken ? { Authorization: `Bearer ${options.accessToken}` } : {}),
     },
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    ...(options.body !== undefined ? { body: file ?? JSON.stringify(options.body) } : {}),
   });
 
   if (res.status === 204) {

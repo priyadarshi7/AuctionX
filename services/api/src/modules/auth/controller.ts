@@ -40,7 +40,7 @@ const REFRESH_COOKIE_PATH = '/api/v1/auth';
 // which was already conditional on production. requireTrustedOrigin
 // (middleware/csrf.ts, wired in routes.ts) is what replaces the CSRF
 // protection Lax was providing, since None alone reopens that gap.
-function setRefreshCookie(res: Response, refreshToken: string, refreshTokenExpiresAt: Date): void {
+export function setRefreshCookie(res: Response, refreshToken: string, refreshTokenExpiresAt: Date): void {
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',

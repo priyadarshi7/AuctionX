@@ -11,7 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/wensity/dropdown-menu';
-import { logoutRequest } from '@/lib/auth';
+import { endSession } from '@/lib/session';
 import { useAuthStore } from '@/store/authStore';
 import { CatalogueSearch } from './components/CatalogueSearch';
 import { ThemeToggle } from './components/ThemeToggle';
@@ -46,7 +46,7 @@ export function NavBar() {
     // be logged out locally — clearSession() always runs. logoutUser on
     // the backend is itself idempotent (AUTH-003), so a retry-safe
     // best-effort call here is consistent with that, not a shortcut.
-    await logoutRequest().catch(() => undefined);
+    await endSession().catch(() => undefined);
     clearSession();
   };
 
